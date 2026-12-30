@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tropix Projects</title>
+<style>body{font-family:system-ui,sans-serif;margin:0 auto;max-width:520px;padding:12px;background:#f4f6f5;color:#14201d}
+.card{background:#fff;border:1px solid #dde4e2;border-radius:12px;padding:12px;margin-top:12px}h1{font-size:20px}h2{font-size:16px;margin:0 0 8px}
+label{display:block;font-size:13px;margin-top:8px}input,select,button{font:inherit;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #b9c6c2}
+input,select{width:100%}button{background:#fff;margin-top:8px}button.p{background:#0f766e;color:#fff;border:0;width:100%}.m{font-size:13px;color:#5d6b67}img{width:90px;height:90px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0}#msg{color:#b42318;margin-top:8px}</style></head>
+<body><h1>Tropix Projects</h1><div id="msg" role="alert"></div><div id="view"></div>
+<script>
+const URL_='https://rngvlsnjqnczzhxcwzkp.supabase.co',KEY='sb_publishable_b5FaxDSKgjtPknQBGXluvw_xlVqFbZ0';
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let ses=null;try{ses=JSON.parse(sessionStorage.getItem('tx'))}catch(e){}
+const keep=()=>{try{ses?sessionStorage.setItem('tx',JSON.stringify(ses)):sessionStorage.removeItem('tx')}catch(e){}};
+const say=t=>{$('msg').textContent=t||''};
+async function api(path,{method='GET',body,type,headers={}}={}){
+const h={apikey:KEY,...headers};if(ses)h.Authorization='Bearer '+ses.token;
+if(body&&!type){h['Content-Type']='application/json';body=JSON.stringify(body)}else if(type)h['Content-Type']=type;
+const r=await fetch(URL_+path,{method,headers:h,body});const t=await r.text();let d=null;try{d=t?JSON.parse(t):null}catch(e){}
+if(r.status===401&&ses){ses=null;keep();draw();throw Error('Session ended. Log in again.')}
+if(!r.ok)throw Error(d&&(d.msg||d.message||d.error_description)||'Error '+r.status);return d}
+const db=(q,o)=>api('/rest/v1/'+q,o);
+const shrink=f=>new Promise((ok,no)=>{const u=URL.createObjectURL(f),im=new Image();im.onload=()=>{const k=Math.min(1,1200/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?ok(b):no(Error('Photo failed')),'image/jpeg',.7)};im.onerror=()=>no(Error('Use a JPG or PNG photo'));im.src=u});
+const photoUrl=async p=>{const d=await api('/storage/v1/object/sign/files/'+p,{method:'POST',body:{expiresIn:3600}});return URL_+'/storage/v1'+d.signedURL};
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+async function draw(){
+if(!ses){$('view').innerHTML='<form class="card" id="lf"><label>Email<input id="em" type="email" required autocomplete="username"></label><label>Password<input id="pw" type="password" required autocomplete="current-password"></label><button class="p">Log in</button></form>';return}
+const [sites,list]=await Promise.all([db('sites?select=id,name&order=name'),db('entries?select=id,site_id,type,entry_date,note,status,photos&type=eq.'+encodeURIComponent('Work report')+'&order=entry_date.desc&limit=30')]);
+const name=id=>(sites.find(s=>s.id===id)||{}).name||'',adm=ses.role==='adm';
+const rows=await Promise.all(list.map(async x=>{const pics=await Promise.all((x.photos||[]).map(p=>photoUrl(p).catch(()=>'')));
+return `<div class="card"><b>${esc(name(x.site_id))}</b><div class="m">${esc(x.entry_date)} · ${{ok:'Approved',wait:'Waiting',no:'Rejected'}[x.status]}</div><div>${esc(x.note)}</div>${pics.filter(Boolean).map(u=>`<img src="${esc(u)}" alt="Work photo">`).join('')}${adm&&x.status==='wait'?`<div><button data-s="ok" data-id="${esc(x.id)}">Approve</button> <button data-s="no" data-id="${esc(x.id)}">Reject</button></div>`:''}</div>`}));
+$('view').innerHTML=`<div class="m">Logged in: ${esc(ses.user)} <button id="out">Log out</button></div>
+${adm?'<form class="card" id="sf"><h2>Add site</h2><label>Site name<input id="sn" required></label><label>Quotation amount<input id="sq" type="number" min="0" required></label><button class="p">Add site</button></form>':''}
+${ses.role!=='cli'&&sites.length?`<form class="card" id="wf"><h2>Add work report</h2><label>Site<select id="ws">${sites.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label><label>Date<input id="wd" type="date" value="${today()}" required></label><label>Work details<input id="wn" required></label><label>Photos (up to 3)<input id="wp" type="file" accept="image/*" multiple></label><button class="p">${adm?'Add report':'Send to admin'}</button></form>`:''}
+<h2 style="margin-top:16px">Work reports</h2>${rows.join('')||'<div class="m">Nothing yet</div>'}`}
+let busy=false;
+async function run(f){if(busy)return;busy=true;say('');try{await f()}catch(e){say(e.message)}busy=false}
+addEventListener('submit',e=>{e.preventDefault();const id=e.target.id;run(async()=>{
+if(id==='lf'){const d=await api('/auth/v1/token?grant_type=password',{method:'POST',body:{email:$('em').value.trim(),password:$('pw').value}});ses={token:d.access_token,uid:d.user.id};
+const p=(await db('profiles?select=username,role&id=eq.'+ses.uid))[0];if(!p){ses=null;throw Error('This login has no role yet')}ses.user=p.username;ses.role=p.role;keep()}
+if(id==='sf'){const s=(await db('sites',{method:'POST',body:{name:$('sn').value.trim()},headers:{Prefer:'return=representation'}}))[0];await db('site_private',{method:'POST',body:{site_id:s.id,quote:+$('sq').value}})}
+if(id==='wf'){const photos=[];for(const f of [...$('wp').files].slice(0,3)){const path=ses.uid+'/'+crypto.randomUUID()+'.jpg';await api('/storage/v1/object/files/'+path,{method:'POST',body:await shrink(f),type:'image/jpeg'});photos.push(path)}
+await db('entries',{method:'POST',body:{site_id:$('ws').value,type:'Work report',entry_date:$('wd').value,note:$('wn').value.trim(),status:ses.role==='adm'?'ok':'wait',photos}})}
+await draw()})});
+addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+if(b.id==='out'){ses=null;keep();say('');draw();return}
+if(b.dataset.id)run(async()=>{await db('entries?id=eq.'+b.dataset.id,{method:'PATCH',body:{status:b.dataset.s}});await draw()})});
+run(draw);
+</script></body></html>
