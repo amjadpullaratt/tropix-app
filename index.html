@@ -3,7 +3,7 @@
 <style>body{font-family:system-ui,sans-serif;margin:0 auto;max-width:520px;padding:12px;background:#f4f6f5;color:#14201d}
 .card{background:#fff;border:1px solid #dde4e2;border-radius:12px;padding:12px;margin-top:12px}h1{font-size:20px}h2{font-size:16px;margin:0 0 8px}
 label{display:block;font-size:13px;margin-top:8px}input,select,button{font:inherit;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #b9c6c2}
-input,select{width:100%}button{background:#fff;margin-top:8px}button.p{background:#0f766e;color:#fff;border:0;width:100%}.row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #eef2f1}summary{padding:10px 0;cursor:pointer}.nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;position:sticky;top:0;background:#f4f6f5;padding-bottom:6px}.nav button{margin:0;padding:8px 10px}.nav .on{background:#0f766e;color:#fff}.pick{display:block;width:100%;text-align:left}.amtf{display:flex;gap:4px;flex-wrap:wrap}.amtf input,.amtf select{width:auto;flex:1}.m{font-size:13px;color:#5d6b67}img{width:90px;height:90px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0}#msg{color:#b42318;font-weight:600;margin-top:8px}</style></head>
+input,select{width:100%}button{background:#fff;margin-top:8px}button.p{background:#0f766e;color:#fff;border:0;width:100%}.row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #eef2f1}summary{padding:10px 0;cursor:pointer}.nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;position:sticky;top:0;background:#f4f6f5;padding-bottom:6px}.nav button{margin:0;padding:8px 10px}.nav .on{background:#0f766e;color:#fff}.chk{display:flex;gap:8px;align-items:center}.chk input{width:auto}.del{color:#b42318;border-color:#b42318;width:100%}.pick{display:block;width:100%;text-align:left}.amtf{display:flex;gap:4px;flex-wrap:wrap}.amtf input,.amtf select{width:auto;flex:1}.m{font-size:13px;color:#5d6b67}img{width:90px;height:90px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0}#msg{color:#b42318;font-weight:600;margin-top:8px}</style></head>
 <body><h1>Tropix Projects</h1><div id="msg" role="alert"></div><div id="view"></div>
 <script>
 const URL_='https://rngvlsnjqnczzhxcwzkp.supabase.co',KEY='sb_publishable_b5FaxDSKgjtPknQBGXluvw_xlVqFbZ0';
@@ -39,11 +39,11 @@ await db('entry_costs?on_conflict=entry_id',{method:'POST',headers:merge,body:x.
 async function draw(){
 if(!ses){$('view').innerHTML='<form class="card" id="lf"><label>Email<input id="em" type="email" required autocomplete="username"></label><label>Password<input id="pw" type="password" required autocomplete="current-password"></label><button class="p">Log in</button></form>';return}
 const [sites,every,quotes,users]=await Promise.all([db('sites?select=id,name&order=name'),all('entries?select=id,site_id,type,entry_date,note,status,photos,amt,acc,mode,party,petty_to,created_by,days,masons,helpers,material,qty,unit&order=entry_date.desc,id'),
-ses.role==='sup'?[]:db('site_private?select=site_id,quote'),ses.role==='adm'?db('profiles?select=id,username,role'):[]]);
+ses.role==='sup'?[]:db('site_private?select=site_id,quote'),ses.role==='adm'?db('profiles?select=id,username,role,site_id'):[]]);
 const [people,rates,costs]=await Promise.all([ses.role==='cli'?[]:db('people?select=id,kind,name,phone&order=name'),ses.role==='adm'?db('person_rates?select=person_id,wage,mason_rate,helper_rate'):[],ses.role==='adm'?all('entry_costs?select=entry_id,amt,acc,rate,mason_rate,helper_rate&order=entry_id'):[]]);
 const costOf=new Map(costs.map(c=>[c.entry_id,c]));
 every.forEach(x=>{x.own=Number(x.amt)>0;const c=costOf.get(x.id);if(c&&x.type==='Material received'){x.amt=c.amt;x.acc=c.acc}});
-cache={every,people,rates};
+cache={every,people,rates,users,costOf};
 const name=id=>(sites.find(s=>s.id===id)||{}).name||'',adm=ses.role==='adm';
 const st={ok:'Approved',wait:'Waiting',no:'Rejected'};
 const who=k=>people.filter(p=>p.kind===k),pick=a=>a.map(p=>`<option>${esc(p.name)}</option>`).join('');
@@ -69,11 +69,16 @@ const cashOf=id=>{const given=every.filter(x=>x.type==='Petty cash'&&x.petty_to=
 const top=`<div class="m">Logged in: ${esc(ses.user)} <button id="out">Log out</button></div>`;
 if(cli){$('view').innerHTML=top+sites.map(v=>{const t=siteSum(v.id);return card(v.name,row('Quotation + additional work',rs(t.q))+row('Paid',rs(t.paid))+row('Balance',rs(t.q-t.paid)))}).join('')+card('Payments and additional work',money.map(line).join(''))+'<h2 style="margin-top:16px">Work reports</h2>'+(await report(reports)||none);return}
 const waiting=every.filter(x=>x.status==='wait');
-const tabs=adm?[['entry','Entry'],['appr',`Approvals (${waiting.length})`],['sites','Sites'],['supp','Suppliers'],['supv','Supervisors'],['lab','Labour'],['subc','Subcontractors'],['acc','Accounts']]:[['entry','Entry'],['sites','Sites'],['lab','Labour'],['subc','Subcontractors'],['supp','Suppliers'],['mine','My account']];
+const tabs=adm?[['entry','Entry'],['appr',`Approvals (${waiting.length})`],['sites','Sites'],['supp','Suppliers'],['supv','Supervisors'],['cli','Clients'],['lab','Labour'],['subc','Subcontractors'],['acc','Accounts']]:[['entry','Entry'],['sites','Sites'],['lab','Labour'],['subc','Subcontractors'],['supp','Suppliers'],['mine','My account']];
 const nav=`<div class="nav">${tabs.map(([k,v])=>`<button type="button" data-nav="${k}"${k===page?' class="on"':''}>${v}</button>`).join('')}</div>`;
 const list=(title,a)=>card(title,a.map(([id,label])=>`<button type="button" class="pick" data-pick="${esc(id)}">${esc(label)}</button>`).join(''));
 const back=title=>`<button type="button" data-nav="${page}">← All</button><h2 style="margin-top:12px">${esc(title)}</h2>`;
 const named=k=>who(k).map(p=>[p.name,p.name]);
+const v_=v=>esc(v??'');
+const personForm=(kind,oldName)=>{const p=people.find(q=>q.name===oldName),r=p&&rates.find(q=>q.person_id===p.id)||{};
+return `<form class="card" id="pe" data-id="${v_(p&&p.id)}" data-old="${esc(oldName)}" data-kind="${esc(kind)}"><h2>Edit</h2><label>Name<input id="en" required maxlength="100" value="${esc(oldName)}"></label><label>Phone<input id="ep" maxlength="30" value="${v_(p&&p.phone)}"></label>${kind==='Daily wage labour'?`<label>Daily wage<input id="ew" type="number" min="0" value="${v_(r.wage)}"></label>`:''}${kind==='Subcontractor'?`<label>Mason rate<input id="em_" type="number" min="0" value="${v_(r.mason_rate)}"></label><label>Helper rate<input id="eh" type="number" min="0" value="${v_(r.helper_rate)}"></label>`:''}${kind==='Material supplier'?'':`<label class="chk"><input id="eap" type="checkbox"> Change old entries to the new wage too</label><label>Only from this date (blank = all old entries)<input id="efrom" type="date"></label><div class="m">Not ticked: old entries keep the old wage.</div>`}<button class="p">Save changes</button>${p?`<button type="button" class="del" data-delperson="${esc(p.id)}">Delete</button>`:''}</form>`};
+const loginForm=u=>`<form class="card" id="ue" data-id="${esc(u.id)}"><h2>Edit</h2><label>Name<input id="un" required maxlength="60" value="${esc(u.username)}"></label>${u.role==='cli'?`<label>Site<select id="us">${sites.map(v=>`<option value="${esc(v.id)}"${v.id===u.site_id?' selected':''}>${esc(v.name)}</option>`).join('')}</select></label>`:''}<button class="p">Save changes</button><button type="button" class="del" data-off="${esc(u.id)}">Delete login</button></form>`;
+const removed=want=>{const a=users.filter(u=>u.role==='off'&&!!u.site_id===want);return a.length?card('Deleted logins',a.map(u=>`<div class="row"><span>${esc(u.username)}</span><button type="button" data-restore="${esc(u.id)}">Restore</button></div>`).join('')):''};
 let h='';
 if(page==='entry'){
 const payment=adm?`<form class="card" id="mo"><h2>Add account entry</h2><label>Type<select id="mt">${opt(ADMT)}</select></label><label>Account<select id="mc">${opt(['Office cash',...BANKS,'Credit (unpaid)'])}</select></label><label>Supervisor (petty cash only)<select id="mu">${sups.map(u=>`<option value="${esc(u.id)}">${esc(u.username)}</option>`).join('')}</select></label>${common}<button class="p">Save</button></form>`:`<form class="card" id="mo"><h2>Cash payment</h2><label>Type<select id="mt">${opt(SUPT)}</select></label>${common}<button class="p">Send to admin</button></form>`;
@@ -88,17 +93,20 @@ h+=both(x=>x.site_id===v.id)+'<h2 style="margin-top:16px">Work reports</h2>'+(aw
 else if(page==='supp'){const names=[...new Set([...who('Material supplier').map(p=>p.name),...every.filter(x=>x.type==='Material received'||x.type==='Supplier payment').map(x=>x.party).filter(Boolean)])].sort();
 if(!names.includes(sel))h=list('All suppliers',names.map(n=>[n,n]));
 else{h=back(sel);if(adm){const cr=total(ok.filter(x=>x.type==='Material received'&&x.party===sel&&x.acc==='Credit (unpaid)')),pd=total(ok.filter(x=>x.type==='Supplier payment'&&x.party===sel));h+=card('Supplier credit',row('Credit bills',rs(cr))+row('Paid',rs(pd))+row('Outstanding',rs(cr-pd)))}
-h+=both(x=>x.party===sel)||card('Entries','')}}
+h+=both(x=>x.party===sel)||card('Entries','');if(adm)h+=personForm('Material supplier',sel)}}
 else if(page==='supv'){const u=sups.find(q=>q.id===sel);
-if(!u)h=list('All supervisors',sups.map(q=>[q.id,q.username]));
-else{const c=cashOf(u.id);h=back(u.username)+card('Supervisor account',row('Cash given by office',rs(c.g))+row('Spent (approved)',rs(c.sp-c.w))+row('Spent (waiting approval)',rs(c.w))+row('Cash balance',rs(c.g-c.sp)))+card('All entries',[...c.given,...c.spent].sort((a,b)=>b.entry_date.localeCompare(a.entry_date)).map(x=>WORKT.includes(x.type)?wline(x):line(x)).join(''))+card('Labour entries',work.filter(x=>x.created_by===u.id&&!c.spent.includes(x)).map(wline).join(''))+'<h2 style="margin-top:16px">Work reports</h2>'+(await report(reports.filter(x=>x.created_by===u.id))||none)}}
+if(!u)h=list('All supervisors',sups.map(q=>[q.id,q.username]))+removed(false);
+else{const c=cashOf(u.id);h=back(u.username)+card('Supervisor account',row('Cash given by office',rs(c.g))+row('Spent (approved)',rs(c.sp-c.w))+row('Spent (waiting approval)',rs(c.w))+row('Cash balance',rs(c.g-c.sp)))+card('All entries',[...c.given,...c.spent].sort((a,b)=>b.entry_date.localeCompare(a.entry_date)).map(x=>WORKT.includes(x.type)?wline(x):line(x)).join(''))+card('Labour entries',work.filter(x=>x.created_by===u.id&&!c.spent.includes(x)).map(wline).join(''))+'<h2 style="margin-top:16px">Work reports</h2>'+(await report(reports.filter(x=>x.created_by===u.id))||none)+loginForm(u)}}
+else if(page==='cli'&&adm){const clients=users.filter(q=>q.role==='cli'),u=clients.find(q=>q.id===sel);
+if(!u)h=list('All clients',clients.map(q=>[q.id,q.username+' · '+name(q.site_id)]))+removed(true);
+else{const t=siteSum(u.site_id);h=back(u.username)+card(name(u.site_id),row('Quotation + extra',rs(t.q))+row('Paid',rs(t.paid))+row('Balance',rs(t.q-t.paid)))+loginForm(u)}}
 else if(page==='lab'||page==='subc'){const kind=page==='lab'?'Daily wage labour':'Subcontractor',p=who(kind).find(q=>q.name===sel);
 if(!p)h=list(page==='lab'?'All labour':'All subcontractors',named(kind));
 else{h=back(p.name);if(adm){const [from,to]=range(),inP=x=>x.entry_date>=from&&x.entry_date<=to;
 const earned=a=>total(a.map(x=>{const c=costOf.get(x.id)||{},r=rates.find(v=>v.person_id===p.id)||{};return {amt:x.type==='Attendance'?Number(x.days)*Number(c.rate??r.wage??0):Number(x.masons||0)*Number(c.mason_rate??r.mason_rate??0)+Number(x.helpers||0)*Number(c.helper_rate??r.helper_rate??0)}}));
 const mine=ok.filter(x=>x.party===p.name),w=mine.filter(x=>x.type==='Attendance'||x.type==='Subcontractor workers'),pay=mine.filter(x=>['Labour','Labour advance','Subcontractor'].includes(x.type));
 h+=`<div class="card"><h2>Wage report</h2><label>Period<select id="per">${['Weekly','Monthly'].map(v=>`<option${v===period?' selected':''}>${v}</option>`).join('')}</select></label><label>Any date in the period<input id="pday" type="date" value="${pday}"></label><div class="m">${from} to ${to}</div>${row('Earned this period',rs(earned(w.filter(inP))))}${row('Paid and advance this period',rs(total(pay.filter(inP))))}${row('Balance to pay (all dates)',rs(earned(w)-total(pay)))}</div>`}
-h+=both(x=>x.party===p.name)||card('Entries','')}}
+h+=both(x=>x.party===p.name)||card('Entries','');if(adm)h+=personForm(kind,p.name)}}
 else if(page==='acc'&&adm){h=card('Balances',['Office cash',...BANKS].map(a=>row(a,rs(bal(ok,a)))).join(''))+card('All account entries',money.map(line).join(''))}
 else if(page==='mine'){const c=cashOf(ses.uid);h=`<div class="card"><h2>Cash balance</h2><b style="font-size:24px">${rs(c.g-c.sp)}</b></div>`+card('My payments and petty cash',money.filter(x=>Number(x.amt)>0).map(line).join(''))}
 $('view').innerHTML=top+nav+h}
@@ -106,7 +114,7 @@ let busy=false;
 async function run(f){if(busy)return;busy=true;say('');try{await f()}catch(e){say(e.message)}busy=false}
 addEventListener('submit',e=>{e.preventDefault();const id=e.target.id;run(async()=>{
 if(id==='lf'){const d=await api('/auth/v1/token?grant_type=password',{method:'POST',body:{email:$('em').value.trim(),password:$('pw').value}});ses={token:d.access_token,uid:d.user.id};
-const p=(await db('profiles?select=username,role&id=eq.'+ses.uid))[0];if(!p){ses=null;throw Error('This login has no role yet')}ses.user=p.username;ses.role=p.role;page='entry';sel=null;keep()}
+const p=(await db('profiles?select=username,role&id=eq.'+ses.uid))[0];if(!p||p.role==='off'){ses=null;throw Error(p?'This login has been removed':'This login has no role yet')}ses.user=p.username;ses.role=p.role;page='entry';sel=null;keep()}
 if(id==='sf'){const s=(await db('sites',{method:'POST',body:{name:$('sn').value.trim()},headers:{Prefer:'return=representation'}}))[0];await db('site_private',{method:'POST',body:{site_id:s.id,quote:+$('sq').value}})}
 if(id==='mo'){const adm=ses.role==='adm',type=$('mt').value,site=$('ms').value||null;let acc=adm?$('mc').value:'Supervisor cash';
 if(!site&&['Client payment','Additional work','Labour','Labour advance','Material','Subcontractor'].includes(type))throw Error('Choose a site for this entry');
@@ -125,15 +133,30 @@ if(id==='mr'){const n=$('mrs').value.trim(),mat=$('mrm').value.trim(),q=+$('mrq'
 if(!adm&&+$('mra').value>0){const acc=$('mrc').value;Object.assign(body,{amt:+$('mra').value,acc,mode:acc==='Supervisor cash'?'Cash':'Credit'})}
 Object.assign(body,{type:'Material received',party:n,material:mat,qty:q,unit:$('mru').value,note:n+' · '+mat+' · '+q+' '+$('mru').value,photos})}
 const x=(await db('entries',{method:'POST',headers:{Prefer:'return=representation'},body}))[0];if(adm&&id!=='mr')await freeze(x)}
+if(id==='pe'){const f=e.target,old=f.dataset.old,nn=$('en').value.trim(),kind=f.dataset.kind,num=i=>$(i)&&$(i).value!==''?+$(i).value:null;if(!nn)throw Error('Enter a name');
+const body={kind,name:nn,phone:$('ep').value.trim()||null};let pid=f.dataset.id;
+if(pid)await db('people?id=eq.'+pid,{method:'PATCH',body});else pid=(await db('people',{method:'POST',headers:{Prefer:'return=representation'},body}))[0].id;
+if(kind!=='Material supplier'){const was=cache.rates.find(v=>v.person_id===pid)||{},apply=$('eap').checked,from=$('efrom').value;
+const now={wage:num('ew'),mason_rate:num('em_'),helper_rate:num('eh')};
+const rateRow=(x,r)=>x.type==='Attendance'?{entry_id:x.id,rate:r.wage??null}:{entry_id:x.id,mason_rate:r.mason_rate??null,helper_rate:r.helper_rate??null};
+const past=cache.every.filter(x=>x.party===old&&(x.type==='Attendance'||x.type==='Subcontractor workers'));
+for(const t of ['Attendance','Subcontractor workers']){const rowsOut=past.filter(x=>x.type===t).map(x=>{if(apply&&(!from||x.entry_date>=from))return rateRow(x,now);const c=cache.costOf.get(x.id);const set=c&&(t==='Attendance'?c.rate!=null:c.mason_rate!=null||c.helper_rate!=null);return set?null:rateRow(x,was)}).filter(Boolean);
+if(rowsOut.length)await db('entry_costs?on_conflict=entry_id',{method:'POST',headers:merge,body:rowsOut})}}
+if(kind!=='Material supplier')await db('person_rates?on_conflict=person_id',{method:'POST',headers:merge,body:{person_id:pid,wage:num('ew'),mason_rate:num('em_'),helper_rate:num('eh')}});
+if(nn!==old)await db('entries?party=eq.'+encodeURIComponent(old),{method:'PATCH',body:{party:nn}});sel=nn}
+if(id==='ue'){const body={username:$('un').value.trim()};if(!body.username)throw Error('Enter a name');if($('us'))body.site_id=$('us').value;await db('profiles?id=eq.'+e.target.dataset.id,{method:'PATCH',body})}
 if(id==='wf'){const photos=[];for(const f of [...$('wp').files].slice(0,3)){const path=ses.uid+'/'+crypto.randomUUID()+'.jpg';await api('/storage/v1/object/files/'+path,{method:'POST',body:await shrink(f),type:'image/jpeg'});photos.push(path)}
 await db('entries',{method:'POST',body:{site_id:$('ws').value,type:'Work report',entry_date:$('wd').value,note:$('wn').value.trim(),status:ses.role==='adm'?'ok':'wait',photos}})}
 await draw();if(id!=='lf')say('Saved ✓')})});
 addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
 if(b.dataset.nav){page=b.dataset.nav;sel=null;say('');run(draw);return}
 if(b.dataset.pick){sel=b.dataset.pick;run(draw);return}
+if(b.dataset.delperson){if(confirm('Delete this name? Old entries stay in site reports, but its balance report will no longer show.'))run(async()=>{await db('people?id=eq.'+b.dataset.delperson,{method:'DELETE'});sel=null;await draw();say('Deleted ✓')});return}
+if(b.dataset.off){if(confirm('Delete this login? The person can no longer see anything. Old entries stay.'))run(async()=>{await db('profiles?id=eq.'+b.dataset.off,{method:'PATCH',body:{role:'off'}});sel=null;await draw();say('Deleted ✓')});return}
+if(b.dataset.restore){run(async()=>{const u=cache.users.find(q=>q.id===b.dataset.restore);await db('profiles?id=eq.'+u.id,{method:'PATCH',body:{role:u.site_id?'cli':'sup'}});await draw();say('Restored ✓')});return}
 if(b.id==='out'){ses=null;keep();say('');draw();return}
 if(b.dataset.del){if(confirm('Delete this entry?'))run(async()=>{await db('entries?id=eq.'+b.dataset.del,{method:'DELETE'});await draw()});return}
-if(b.dataset.id)run(async()=>{await db('entries?id=eq.'+b.dataset.id,{method:'PATCH',body:{status:b.dataset.s}});const x=cache.every.find(v=>v.id===b.dataset.id);if(b.dataset.s==='ok'&&ses.role==='adm'&&x&&(x.type==='Attendance'||x.type==='Subcontractor workers'))await freeze(x);await draw()})});
+if(b.dataset.id)run(async()=>{await db('entries?id=eq.'+b.dataset.id,{method:'PATCH',body:{status:b.dataset.s}});const x=cache.every.find(v=>v.id===b.dataset.id);if(b.dataset.s==='ok'&&ses.role==='adm'&&x&&(x.type==='Attendance'||x.type==='Subcontractor workers')&&!cache.costOf.has(x.id))await freeze(x);await draw()})});
 addEventListener('change',e=>{if(e.target.id==='per'){period=e.target.value;run(draw)}if(e.target.id==='pday'){pday=e.target.value;run(draw)}});
 run(draw);
 </script></body></html>
