@@ -55,6 +55,53 @@ return `<div class="card"><h2>Attendance report</h2><label>Month<input id="mon" 
 function punchCard(shifts,punches){const sh=shifts.find(v=>v.user_id===ses.uid),t=punches.find(x=>x.user_id===ses.uid&&x.day===istDay());
 return `<div class="card"><h2>My attendance today</h2><div class="m">Duty time: ${sh?sh.in_time.slice(0,5)+' to '+sh.out_time.slice(0,5):'not assigned yet'}</div><div>In: <b>${hm(t&&t.in_at)||'-'}</b> · Out: <b>${hm(t&&t.out_at)||'-'}</b></div>${!t?'<button type="button" class="p" data-punch="in">Punch In</button>':!t.out_at?'<button type="button" class="p" data-punch="out">Punch Out</button>':''}</div>`}
 const locate=()=>new Promise((ok,no)=>{if(!navigator.geolocation)return no(Error('This phone does not support location'));navigator.geolocation.getCurrentPosition(p=>ok(p.coords),e=>no(Error(e.code===1?'Allow location permission, then punch again':'Could not get location. Turn on GPS and try again')),{enableHighAccuracy:true,timeout:20000,maximumAge:0})});
+const libs={};
+const load=u=>libs[u]||(libs[u]=new Promise((ok,no)=>{const e=document.createElement('script');e.src='https://cdnjs.cloudflare.com/ajax/libs/'+u;e.onload=ok;e.onerror=()=>{delete libs[u];e.remove();no(Error('Could not load the download tool. Check internet and try again'))};document.head.append(e)}));
+// money report: items are [date, description, plus, minus]; names are the two money columns
+function ledger(title,items,names,balName,from,to){items.sort((a,b)=>a[0].localeCompare(b[0]));let open=0,bal=0,p=0,m=0;const rows=[];
+for(const [d,t,i,o] of items){if(from&&d<from){open+=i-o;continue}if(to&&d>to)continue;rows.push([d,t,i||'',o||'']);p+=i;m+=o}
+if(from&&open)rows.unshift([from,'Balance brought forward',open>0?open:'',open<0?-open:'']);bal=open+p-m;
+return {title,head:['Date','Description',...names],rows,foot:[['','Total',p+(open>0?open:0),m+(open<0?-open:0)],['',balName,bal,'']]}}
+function buildReports(scope,from,to,punches,shifts){const {every,people,rates,users,costOf,sites,uid}=cache,ok=every.filter(x=>x.status==='ok'),sups=users.filter(u=>u.role==='sup');
+const sname=id=>(sites.find(v=>v.id===id)||{}).name||'',v=x=>Number(x.amt)||0;
+const desc=(x,noSite)=>[x.type,String(x.note||'').includes(x.party)?'':x.party,noSite?'':sname(x.site_id),x.note].filter(Boolean).join(' - ')+(x.status==='wait'?' (waiting)':'');
+const inside=x=>(!from||x.entry_date>=from)&&(!to||x.entry_date<=to);
+const site=q=>[ledger('Site - '+q.name,ok.filter(x=>x.site_id===q.id&&(x.type==='Client payment'||COST.includes(x.type))).map(x=>[x.entry_date,desc(x,true),x.type==='Client payment'?v(x):0,x.type==='Client payment'?0:v(x)]),['Income','Expense'],'Balance (income - expense)',from,to),
+{title:'Work report - '+q.name,head:['Date','Description'],rows:ok.filter(x=>x.site_id===q.id&&x.type==='Work report'&&inside(x)).map(x=>[x.entry_date,x.note||'']).reverse(),foot:[]}];
+const supervisor=(id,label)=>ledger('Supervisor - '+label,every.filter(x=>x.status!=='no'&&(x.type==='Petty cash'?x.petty_to===id&&x.status==='ok':x.created_by===id&&x.acc==='Supervisor cash')).map(x=>[x.entry_date,desc(x),x.type==='Petty cash'?v(x):0,x.type==='Petty cash'?0:v(x)]),['Income','Expense'],'Cash balance',from,to);
+const supplier=n=>ledger('Supplier - '+n,ok.filter(x=>x.party===n&&(x.type==='Material received'||x.type==='Supplier payment')).map(x=>x.type==='Supplier payment'?[x.entry_date,desc(x),0,v(x)]:[x.entry_date,desc(x),v(x),x.acc==='Credit (unpaid)'?0:v(x)]),['Bill amount','Paid'],'Outstanding',from,to);
+const worker=p=>{const r=rates.find(q=>q.person_id===p.id)||{};return ledger((p.kind==='Subcontractor'?'Subcontractor - ':'Labour - ')+p.name,ok.filter(x=>x.party===p.name).map(x=>{const c=costOf.get(x.id)||{};
+if(x.type==='Attendance')return [x.entry_date,desc(x),Number(x.days)*Number(c.rate??r.wage??0),0];
+if(x.type==='Subcontractor workers')return [x.entry_date,desc(x),Number(x.masons||0)*Number(c.mason_rate??r.mason_rate??0)+Number(x.helpers||0)*Number(c.helper_rate??r.helper_rate??0),0];
+return ['Labour','Labour advance','Subcontractor'].includes(x.type)?[x.entry_date,desc(x),0,v(x)]:null}).filter(Boolean),['Earned','Paid'],'Balance to pay',from,to)};
+const account=a=>ledger(a,ok.map(x=>{const d=bal([x],a);return d?[x.entry_date,desc(x),d>0?d:0,d<0?-d:0]:null}).filter(Boolean),['Income','Expense'],'Balance',from,to);
+const company=()=>ledger('All income and expense',ok.filter(x=>['Client payment','Opening balance'].includes(x.type)||OUT.includes(x.type)&&x.type!=='Petty cash'&&x.acc!=='Credit (unpaid)').map(x=>{const i=['Client payment','Opening balance'].includes(x.type);return [x.entry_date,desc(x),i?v(x):0,i?0:v(x)]}),['Income','Expense'],'Balance',from,to);
+const attendance=u=>{const sh=shifts.find(q=>q.user_id===u.id);return {title:'Attendance - '+u.username,head:['Date','Description','Hours'],rows:punches.filter(x=>x.user_id===u.id&&(!from||x.day>=from)&&(!to||x.day<=to)).map(x=>[x.day,'In '+(hm(x.in_at)||'-')+', Out '+(hm(x.out_at)||'-')+(sh&&x.in_at&&mins(hm(x.in_at))>mins(sh.in_time)?', late':'')+(x.edited?', edited':''),x.in_at&&x.out_at?Math.round((new Date(x.out_at)-new Date(x.in_at))/36e4)/10:'']).reverse(),foot:[]}};
+const names=[...new Set([...people.filter(p=>p.kind==='Material supplier').map(p=>p.name),...every.filter(x=>x.type==='Material received'||x.type==='Supplier payment').map(x=>x.party).filter(Boolean)])].sort();
+const workers=people.filter(p=>p.kind!=='Material supplier');
+if(scope==='mine')return [supervisor(uid,cache.user)];
+if(scope==='sites')return site(sites.find(q=>q.id===sel));
+if(scope==='supp')return [supplier(sel)];
+if(scope==='supv')return [supervisor(sel,(sups.find(u=>u.id===sel)||{}).username)];
+if(scope==='lab'||scope==='subc')return [worker(workers.find(p=>p.name===sel))];
+if(scope==='att')return [attendance(sups.find(u=>u.id===sel))];
+if(scope==='acc')return [company(),...['Office cash',...BANKS].map(account)];
+return [company(),...['Office cash',...BANKS].map(account),...sites.flatMap(site),...names.map(supplier),...sups.map(u=>supervisor(u.id,u.username)),...workers.map(worker),...sups.map(attendance)]}
+const nf=n=>typeof n==='number'?n.toLocaleString('en-IN'):n;
+async function download(kind,scope){const from=$('dfrom').value,to=$('dto').value;let punches=[],shifts=[];
+if(scope==='att'||scope==='all'){try{[shifts,punches]=await Promise.all([db('shifts?select=user_id,in_time,out_time'),all('punches?select=*&order=day.desc,id')])}catch(e){if(scope==='att')throw e}}
+const reps=buildReports(scope,from,to,punches,shifts),file='Tropix '+(scope==='all'?'all reports':reps[0].title).replace(/[^\p{L}\p{N} -]/gu,' ').replace(/ +/g,' ').trim()+' '+today();
+const period=(from||to)?(from||'start')+' to '+(to||today()):'All dates';
+if(kind==='xlsx'){await load('xlsx/0.18.5/xlsx.full.min.js');const wb=XLSX.utils.book_new(),used=new Set();
+for(const r of reps){let n=r.title.replace(/[\[\]:*?\/\\]/g,' ').slice(0,28),k=n,i=2;while(used.has(k.toLowerCase()))k=n+' '+i++;used.add(k.toLowerCase());
+const ws=XLSX.utils.aoa_to_sheet([['Tropix Projects'],[r.title],[period],[],r.head,...r.rows,...r.foot]);ws['!cols']=[{wch:12},{wch:60},{wch:14},{wch:14}];XLSX.utils.book_append_sheet(wb,ws,k)}
+XLSX.writeFile(wb,file+'.xlsx')}
+else{await load('jspdf/2.5.1/jspdf.umd.min.js');await load('jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');const doc=new jspdf.jsPDF();
+reps.forEach((r,i)=>{if(i)doc.addPage();doc.setFontSize(14);doc.text('Tropix Projects',14,14);doc.setFontSize(11);doc.text(r.title,14,21);doc.setFontSize(9);doc.text(period+'  |  Amounts in Rs',14,27);
+const money=r.head.length===4?{2:{halign:'right'},3:{halign:'right'}}:{};
+doc.autoTable({startY:31,head:[r.head],body:r.rows.length?r.rows.map(a=>a.map(nf)):[['','No entries']],foot:r.foot.map(a=>a.map(nf)),showFoot:'lastPage',columnStyles:{0:{cellWidth:24},...money},styles:{fontSize:9},headStyles:{fillColor:[61,139,0]},footStyles:{fillColor:[238,242,241],textColor:20}})});
+doc.save(file+'.pdf')}}
+const dlCard=(scope,excel=true,title='Download report')=>`<div class="card"><h2>${title}</h2><label>From date (blank = all)<input id="dfrom" type="date"></label><label>To date<input id="dto" type="date"></label><button type="button" class="p" data-dl="pdf" data-scope="${scope}">Download PDF</button>${excel?`<button type="button" class="p" data-dl="xlsx" data-scope="${scope}">Download Excel</button>`:''}</div>`;
 async function draw(){
 document.body.classList.toggle('login',!ses);
 if(!ses){$('view').innerHTML='<div class="lg"><form id="lf"><input id="em" type="email" required autocomplete="username" placeholder="Email" aria-label="Email"><input id="pw" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password"><button class="p">Log in</button></form></div>';return}
@@ -63,7 +110,7 @@ ses.role==='sup'?[]:db('site_private?select=site_id,quote'),ses.role==='adm'?db(
 const [people,rates,costs]=await Promise.all([ses.role==='cli'?[]:db('people?select=id,kind,name,phone&order=name'),ses.role==='adm'?db('person_rates?select=person_id,wage,mason_rate,helper_rate'):[],ses.role==='adm'?all('entry_costs?select=entry_id,amt,acc,rate,mason_rate,helper_rate&order=entry_id'):[]]);
 const costOf=new Map(costs.map(c=>[c.entry_id,c]));
 every.forEach(x=>{x.own=Number(x.amt)>0;const c=costOf.get(x.id);if(c&&x.type==='Material received'){x.amt=c.amt;x.acc=c.acc}});
-cache={every,people,rates,users,costOf};
+cache={every,people,rates,users,costOf,sites,uid:ses.uid,user:ses.user};
 const name=id=>(sites.find(s=>s.id===id)||{}).name||'',adm=ses.role==='adm';
 const st={ok:'Approved',wait:'Waiting',no:'Rejected'};
 const who=k=>people.filter(p=>p.kind===k),pick=a=>a.map(p=>`<option>${esc(p.name)}</option>`).join('');
@@ -136,6 +183,10 @@ h+=`<div class="card"><h2>Wage report</h2><label>Period<select id="per">${['Week
 h+=both(x=>x.party===p.name)||card('Entries','');if(adm)h+=personForm(kind,p.name)}}
 else if(page==='acc'&&adm){h=card('Balances',['Office cash',...BANKS].map(a=>row(a,rs(bal(ok,a)))).join(''))+card('All account entries',money.map(line).join(''))}
 else if(page==='mine'){const c=cashOf(ses.uid);h=`<div class="card"><h2>Cash balance</h2><b style="font-size:24px">${rs(c.g-c.sp)}</b></div>`+card('My payments and petty cash',money.filter(x=>Number(x.amt)>0).map(line).join(''))}
+if(adm){const has=page==='sites'?sites.some(q=>q.id===sel):page==='supv'||page==='att'?sups.some(q=>q.id===sel):page==='lab'||page==='subc'?people.some(p=>p.name===sel):page==='supp'?!!sel&&h.includes('Supplier credit'):false;
+if(has&&!attMissing)h=h.replace(/(<\/h2>)/,'$1'+dlCard(page));
+if(page==='acc')h=dlCard('all',true,'Download all reports (every site, supplier, supervisor, labour)')+h}
+else if(page==='mine')h=dlCard('mine',false,'Download income and expense')+h;
 const ex=adm&&editId&&every.find(x=>x.id===editId);
 if(ex){const urls=await Promise.all((ex.photos||[]).map(p=>photoUrl(p).catch(()=>'')));
 const num=(id,label,v,step='1')=>`<label>${label}<input id="${id}" type="number" min="0" step="${step}" value="${v_(v)}"></label>`;
@@ -200,6 +251,7 @@ if(b.dataset.restore){run(async()=>{const u=cache.users.find(q=>q.id===b.dataset
 if(b.dataset.punch){const kind=b.dataset.punch;run(async()=>{say('Getting location…');const c=await locate();await db('rpc/punch',{method:'POST',body:{kind,lat:c.latitude,lng:c.longitude,acc:c.accuracy}});await draw();say(kind==='in'?'Punched in ✓':'Punched out ✓')});return}
 if(b.dataset.editpunch){$('pch').dataset.id=b.dataset.pid;$('pdy').value=b.dataset.editpunch;$('pin').value=b.dataset.in;$('pou').value=b.dataset.out;$('pch').scrollIntoView();return}
 if(b.dataset.delpunch){if(confirm('Delete this attendance day?'))run(async()=>{await db('punches?id=eq.'+b.dataset.delpunch,{method:'DELETE'});await draw()});return}
+if(b.dataset.dl){run(async()=>{say('Preparing download…');await download(b.dataset.dl,b.dataset.scope);say('Downloaded ✓')});return}
 if(b.id==='out'){ses=null;keep();say('');draw();return}
 if(b.dataset.del){if(confirm('Delete this entry?'))run(async()=>{await db('entries?id=eq.'+b.dataset.del,{method:'DELETE'});await draw()});return}
 if(b.dataset.id)run(async()=>{await db('entries?id=eq.'+b.dataset.id,{method:'PATCH',body:{status:b.dataset.s}});const x=cache.every.find(v=>v.id===b.dataset.id);if(b.dataset.s==='ok'&&ses.role==='adm'&&x&&(x.type==='Attendance'||x.type==='Subcontractor workers')&&!cache.costOf.has(x.id))await freeze(x);await draw()})});
