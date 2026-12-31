@@ -89,19 +89,25 @@ if(scope==='acc')return [company(),...['Office cash',...BANKS].map(account)];
 return [company(),...['Office cash',...BANKS].map(account),...sites.flatMap(site),...names.map(supplier),...sups.map(u=>supervisor(u.id,u.username)),...workers.map(worker),...sups.map(attendance)]}
 const nf=n=>typeof n==='number'?n.toLocaleString('en-IN'):n;
 async function download(kind,scope){const from=$('dfrom').value,to=$('dto').value;let punches=[],shifts=[];
-if(scope==='att'||scope==='all'){try{[shifts,punches]=await Promise.all([db('shifts?select=user_id,in_time,out_time'),all('punches?select=*&order=day.desc,id')])}catch(e){if(scope==='att')throw e}}
-const reps=buildReports(scope,from,to,punches,shifts),file='Tropix '+(scope==='all'?'all reports':reps[0].title).replace(/[^\p{L}\p{N} -]/gu,' ').replace(/ +/g,' ').trim()+' '+today();
+if(scope==='att'||scope==='pick'){try{[shifts,punches]=await Promise.all([db('shifts?select=user_id,in_time,out_time'),all('punches?select=*&order=day.desc,id')])}catch(e){if(scope==='att')throw e}}
+let reps=buildReports(scope==='pick'?'all':scope,from,to,punches,shifts),sep=false;
+if(scope==='pick'){const want=new Set([...document.querySelectorAll('.rsel:checked')].map(c=>c.value));reps=reps.filter(r=>want.has(r.title));sep=$('dsep').checked;if(!reps.length)throw Error('Tick at least one report')}
+const nameOf=t=>'Tropix '+t.replace(/[^\p{L}\p{N} -]/gu,' ').replace(/ +/g,' ').trim()+' '+today();
+const groups=sep?reps.map(r=>[r]):[reps];
 const period=(from||to)?(from||'start')+' to '+(to||today()):'All dates';
-if(kind==='xlsx'){await load('xlsx/0.18.5/xlsx.full.min.js');const wb=XLSX.utils.book_new(),used=new Set();
+if(kind==='xlsx')await load('xlsx/0.18.5/xlsx.full.min.js');else{await load('jspdf/2.5.1/jspdf.umd.min.js');await load('jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js')}
+for(const [gi,reps] of groups.entries()){if(gi)await new Promise(r=>setTimeout(r,600));const file=nameOf(reps.length>1?'selected reports':reps[0].title);
+if(kind==='xlsx'){const wb=XLSX.utils.book_new(),used=new Set();
 for(const r of reps){let n=r.title.replace(/[\[\]:*?\/\\]/g,' ').slice(0,28),k=n,i=2;while(used.has(k.toLowerCase()))k=n+' '+i++;used.add(k.toLowerCase());
 const ws=XLSX.utils.aoa_to_sheet([['Tropix Projects'],[r.title],[period],[],r.head,...r.rows,...r.foot]);ws['!cols']=[{wch:12},{wch:60},{wch:14},{wch:14}];XLSX.utils.book_append_sheet(wb,ws,k)}
 XLSX.writeFile(wb,file+'.xlsx')}
-else{await load('jspdf/2.5.1/jspdf.umd.min.js');await load('jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');const doc=new jspdf.jsPDF();
+else{const doc=new jspdf.jsPDF();
 reps.forEach((r,i)=>{if(i)doc.addPage();doc.setFontSize(14);doc.text('Tropix Projects',14,14);doc.setFontSize(11);doc.text(r.title,14,21);doc.setFontSize(9);doc.text(period+'  |  Amounts in Rs',14,27);
 const money=r.head.length===4?{2:{halign:'right'},3:{halign:'right'}}:{};
 doc.autoTable({startY:31,head:[r.head],body:r.rows.length?r.rows.map(a=>a.map(nf)):[['','No entries']],foot:r.foot.map(a=>a.map(nf)),showFoot:'lastPage',columnStyles:{0:{cellWidth:24},...money},styles:{fontSize:9},headStyles:{fillColor:[61,139,0]},footStyles:{fillColor:[238,242,241],textColor:20}})});
-doc.save(file+'.pdf')}}
+doc.save(file+'.pdf')}}}
 const dlCard=(scope,excel=true,title='Download report')=>`<div class="card"><h2>${title}</h2><label>From date (blank = all)<input id="dfrom" type="date"></label><label>To date<input id="dto" type="date"></label><button type="button" class="p" data-dl="pdf" data-scope="${scope}">Download PDF</button>${excel?`<button type="button" class="p" data-dl="xlsx" data-scope="${scope}">Download Excel</button>`:''}</div>`;
+const pickCard=()=>`<div class="card"><h2>Download reports</h2><div class="m">Tick the reports you need</div><button type="button" data-tick="1">Select all</button> <button type="button" data-tick="0">Clear all</button>${buildReports('all','','',[],[]).map(r=>`<label class="chk"><input type="checkbox" class="rsel" value="${esc(r.title)}" checked> ${esc(r.title)}</label>`).join('')}<label>From date (blank = all)<input id="dfrom" type="date"></label><label>To date<input id="dto" type="date"></label><label class="chk"><input id="dsep" type="checkbox"> Separate file for each report</label><button type="button" class="p" data-dl="pdf" data-scope="pick">Download PDF</button><button type="button" class="p" data-dl="xlsx" data-scope="pick">Download Excel</button></div>`;
 async function draw(){
 document.body.classList.toggle('login',!ses);
 if(!ses){$('view').innerHTML='<div class="lg"><form id="lf"><input id="em" type="email" required autocomplete="username" placeholder="Email" aria-label="Email"><input id="pw" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password"><button class="p">Log in</button></form></div>';return}
@@ -185,7 +191,7 @@ else if(page==='acc'&&adm){h=card('Balances',['Office cash',...BANKS].map(a=>row
 else if(page==='mine'){const c=cashOf(ses.uid);h=`<div class="card"><h2>Cash balance</h2><b style="font-size:24px">${rs(c.g-c.sp)}</b></div>`+card('My payments and petty cash',money.filter(x=>Number(x.amt)>0).map(line).join(''))}
 if(adm){const has=page==='sites'?sites.some(q=>q.id===sel):page==='supv'||page==='att'?sups.some(q=>q.id===sel):page==='lab'||page==='subc'?people.some(p=>p.name===sel):page==='supp'?!!sel&&h.includes('Supplier credit'):false;
 if(has&&!attMissing)h=h.replace(/(<\/h2>)/,'$1'+dlCard(page));
-if(page==='acc')h=dlCard('all',true,'Download all reports (every site, supplier, supervisor, labour)')+h}
+if(page==='acc')h=pickCard()+h}
 else if(page==='mine')h=dlCard('mine',false,'Download income and expense')+h;
 const ex=adm&&editId&&every.find(x=>x.id===editId);
 if(ex){const urls=await Promise.all((ex.photos||[]).map(p=>photoUrl(p).catch(()=>'')));
@@ -251,6 +257,7 @@ if(b.dataset.restore){run(async()=>{const u=cache.users.find(q=>q.id===b.dataset
 if(b.dataset.punch){const kind=b.dataset.punch;run(async()=>{say('Getting location…');const c=await locate();await db('rpc/punch',{method:'POST',body:{kind,lat:c.latitude,lng:c.longitude,acc:c.accuracy}});await draw();say(kind==='in'?'Punched in ✓':'Punched out ✓')});return}
 if(b.dataset.editpunch){$('pch').dataset.id=b.dataset.pid;$('pdy').value=b.dataset.editpunch;$('pin').value=b.dataset.in;$('pou').value=b.dataset.out;$('pch').scrollIntoView();return}
 if(b.dataset.delpunch){if(confirm('Delete this attendance day?'))run(async()=>{await db('punches?id=eq.'+b.dataset.delpunch,{method:'DELETE'});await draw()});return}
+if(b.dataset.tick){document.querySelectorAll('.rsel').forEach(c=>c.checked=b.dataset.tick==='1');return}
 if(b.dataset.dl){run(async()=>{say('Preparing download…');await download(b.dataset.dl,b.dataset.scope);say('Downloaded ✓')});return}
 if(b.id==='out'){ses=null;keep();say('');draw();return}
 if(b.dataset.del){if(confirm('Delete this entry?'))run(async()=>{await db('entries?id=eq.'+b.dataset.del,{method:'DELETE'});await draw()});return}
